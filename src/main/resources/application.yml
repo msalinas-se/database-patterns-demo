@@ -1,0 +1,100 @@
+spring:
+  application:
+    name: database-patterns-demo
+
+  # ─── JPA / Hibernate ─────────────────────────────────────────────────────
+  jpa:
+    open-in-view: false          # CRITICAL: disable OSIV — never hold DB connections across HTTP
+    show-sql: true               # dev only: shows all SQL in logs (disable in production)
+    properties:
+      hibernate:
+        format_sql: true
+        generate_statistics: true  # enables query count metrics
+        dialect: org.hibernate.dialect.PostgreSQLDialect
+        jdbc:
+          batch_size: 30           # bulk inserts in batches of 30
+        order_inserts: true
+        order_updates: true
+
+  # ─── Flyway ───────────────────────────────────────────────────────────────
+  flyway:
+    enabled: true
+    locations: classpath:db/migration
+    baseline-on-migrate: false
+    validate-on-migrate: true
+    # repair-on-migrate: true   # enable in dev if a migration partially ran and failed
+
+  # ─── Cache (disabled — no Spring Cache in this demo) ──────────────────────
+  cache:
+    type: none
+
+  # ─── Autoconfigure: disable the default DataSource auto-config ────────────
+  # We define datasources manually in DataSourceConfig.
+  autoconfigure:
+    exclude:
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceAutoConfiguration
+      - org.springframework.boot.autoconfigure.jdbc.DataSourceTransactionManagerAutoConfiguration
+
+# ─── DataSources ─────────────────────────────────────────────────────────────
+app:
+  datasource:
+    primary:
+      jdbc-url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:demo}
+      username: ${DB_USER:demo}
+      password: ${DB_PASSWORD:demo}
+      driver-class-name: org.postgresql.Driver
+      pool-name: primary-pool
+      maximum-pool-size: 10
+      minimum-idle: 2
+      connection-timeout: 3000
+      idle-timeout: 600000
+
+    # In demo: replica = same DB (no physical replication).
+    # In production: point to RDS reader endpoint.
+    replica:
+      jdbc-url: jdbc:postgresql://${DB_HOST:localhost}:${DB_PORT:5432}/${DB_NAME:demo}
+      username: ${DB_USER:demo}
+      password: ${DB_PASSWORD:demo}
+      driver-class-name: org.postgresql.Driver
+      pool-name: replica-pool
+      maximum-pool-size: 20    # larger pool: more concurrent reads
+      minimum-idle: 5
+      connection-timeout: 3000
+
+server:
+  port: 8080
+
+# ─── Actuator / Observability ────────────────────────────────────────────────
+management:
+  endpoints:
+    web:
+      exposure:
+        include: health,info,metrics,prometheus,flyway
+  endpoint:
+    health:
+      show-details: always
+    flyway:
+      enabled: true
+  metrics:
+    distribution:
+      percentiles-histogram:
+        pessimistic.transfer.duration: true
+
+info:
+  app:
+    name: Database Patterns Demo
+    patterns:
+      - Optimistic Locking (@Version + retry with exponential backoff)
+      - Pessimistic Locking (SELECT FOR UPDATE + deadlock-safe ordering)
+      - Read Replica Routing (AbstractRoutingDataSource)
+      - N+1 Problem (demo + JOIN FETCH + @EntityGraph + Batch Loading)
+      - Manual Sharding (hash-based + scatter-gather)
+      - Flyway Migrations (versioned + rollback strategy)
+
+# ─── Logging ─────────────────────────────────────────────────────────────────
+logging:
+  level:
+    com.demo.db: DEBUG
+    org.hibernate.SQL: DEBUG
+    org.hibernate.orm.jdbc.bind: TRACE   # logs bind parameters (dev only)
+    com.zaxxer.hikari: INFO

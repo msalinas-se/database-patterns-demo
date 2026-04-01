@@ -1,0 +1,93 @@
+version: "3.9"
+
+# ─── Database Patterns Demo ───────────────────────────────────────────────────
+# Services:
+#   postgres  :5432  — PostgreSQL 16 (primary + replica in same instance for demo)
+#   app       :8080  — Spring Boot app
+#   prometheus:9090  — Metrics scraping
+#   grafana   :3000  — Query metrics dashboard (admin/admin)
+#
+# Quick start:
+#   docker-compose up --build
+#   curl http://localhost:8080/db/nplusone/compare
+#   curl -X POST "http://localhost:8080/db/optimistic/transfer?fromAccountId=1&toAccountId=2&amount=100"
+
+networks:
+  db-net:
+    driver: bridge
+
+volumes:
+  postgres-data:
+  grafana-data:
+  prometheus-data:
+
+services:
+
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB:       demo
+      POSTGRES_USER:     demo
+      POSTGRES_PASSWORD: demo
+    ports:
+      - "5432:5432"
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+      - ./init-db.sql:/docker-entrypoint-initdb.d/init-db.sql
+    command: >
+      postgres
+        -c max_connections=200
+        -c shared_buffers=256MB
+        -c log_statement=all
+        -c log_duration=on
+        -c deadlock_timeout=200ms
+        -c log_lock_waits=on
+    networks:
+      - db-net
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U demo -d demo"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  app:
+    build:
+      context: ..
+      dockerfile: docker/Dockerfile
+    environment:
+      DB_HOST:     postgres
+      DB_PORT:     5432
+      DB_NAME:     demo
+      DB_USER:     demo
+      DB_PASSWORD: demo
+    ports:
+      - "8080:8080"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    networks:
+      - db-net
+
+  prometheus:
+    image: prom/prometheus:latest
+    ports:
+      - "9090:9090"
+    volumes:
+      - ./prometheus.yml:/etc/prometheus/prometheus.yml
+      - prometheus-data:/prometheus
+    networks:
+      - db-net
+
+  grafana:
+    image: grafana/grafana:latest
+    ports:
+      - "3000:3000"
+    environment:
+      GF_SECURITY_ADMIN_PASSWORD: admin
+    volumes:
+      - grafana-data:/var/lib/grafana
+      - ./grafana-datasource.yml:/etc/grafana/provisioning/datasources/prometheus.yml
+    depends_on:
+      - prometheus
+    networks:
+      - db-net
